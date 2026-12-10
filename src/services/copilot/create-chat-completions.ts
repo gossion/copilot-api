@@ -28,9 +28,17 @@ export const createChatCompletions = async (
     "X-Initiator": isAgentCall ? "agent" : "user",
   }
 
+  const requestHeaders =
+    payload.stream ?
+      {
+        ...headers,
+        accept: "text/event-stream",
+      }
+    : headers
+
   const response = await fetch(`${copilotBaseUrl(state)}/chat/completions`, {
     method: "POST",
-    headers,
+    headers: requestHeaders,
     body: JSON.stringify(payload),
   })
 
@@ -40,10 +48,49 @@ export const createChatCompletions = async (
   }
 
   if (payload.stream) {
-    return events(response)
+    return observeChatCompletionStream(
+      events(response),
+      payload.model,
+      headers["x-request-id"],
+    )
   }
 
   return (await response.json()) as ChatCompletionResponse
+}
+
+interface ChatCompletionStreamEvent {
+  data?: string
+  event?: string
+  id?: string | number
+  retry?: number
+}
+
+async function* observeChatCompletionStream(
+  stream: AsyncIterable<ChatCompletionStreamEvent>,
+  model: string,
+  requestId?: string,
+) {
+  let done = false
+  try {
+    for await (const event of stream) {
+      if (event.data === "[DONE]") done = true
+      yield event
+    }
+  } catch (error) {
+    consola.error("Upstream Chat Completions stream failed", {
+      model,
+      requestId,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    throw error
+  } finally {
+    if (!done) {
+      consola.error("Upstream Chat Completions stream ended without DONE", {
+        model,
+        requestId,
+      })
+    }
+  }
 }
 
 // Streaming types
