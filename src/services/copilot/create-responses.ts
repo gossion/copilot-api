@@ -2,6 +2,7 @@ import consola from "consola"
 
 import { copilotBaseUrl, copilotHeaders } from "~/lib/api-config"
 import { HTTPError } from "~/lib/error"
+import { observeResponsesStream } from "~/lib/responses-stream"
 import { state } from "~/lib/state"
 
 export const createResponses = async (payload: ResponsesPayload) => {
@@ -23,7 +24,7 @@ export const createResponses = async (payload: ResponsesPayload) => {
     throw new HTTPError("Failed to create response", response)
   }
 
-  return response
+  return observeResponsesStream(response, payload.model)
 }
 
 export interface ResponsesPayload {

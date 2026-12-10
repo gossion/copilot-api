@@ -285,6 +285,21 @@ The dashboard provides a user-friendly interface to view your Copilot usage data
 
 This proxy can be used as a custom OpenAI Responses-compatible model provider for [Codex](https://developers.openai.com/codex/).
 
+### Troubleshooting stream failures
+
+An HTTP `200` for `/v1/responses` means the response stream started, not that
+generation succeeded. The upstream can subsequently send an `error` or
+`response.failed` event. The proxy logs these events with the model, upstream
+request ID, and error details, without logging the conversation or changing the
+stream sent to Codex.
+
+If Codex reports `stream disconnected before completion: response.failed event
+received`, check the proxy console for `Upstream Responses stream failed`. Test
+a new session with the same model to distinguish a general connectivity problem
+from a failure specific to an existing conversation.
+
+### Configuration
+
 First, start the proxy with any supported method. For example:
 
 ```sh
