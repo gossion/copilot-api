@@ -281,6 +281,20 @@ The dashboard provides a user-friendly interface to view your Copilot usage data
 - **URL-based Configuration**: You can also specify the API endpoint directly in the URL using a query parameter. This is useful for bookmarks or sharing links. For example:
   `https://ericc-ch.github.io/copilot-api?endpoint=http://your-api-server/usage`
 
+## Troubleshooting Local Stream Disconnects
+
+When running with Bun, this proxy disables the server's socket idle timeout so
+slow upstream responses and pauses between SSE events do not close the client
+connection. This applies both before response headers arrive and during streaming.
+It does not disable timeouts in clients or upstream services.
+
+If the console reports `[Bun.serve]: request timed out after 10 seconds` while
+the client reports `incomplete chunked read` or `RemoteProtocolError`, restart
+the proxy with the updated code. An HTTP `200` in the request log only means a
+response was returned by the handler; it does not confirm the entire stream
+reached the client. A large conversation can make upstream processing slower;
+compare with a fresh session if failures persist after restarting.
+
 ## Using with Codex
 
 This proxy can be used as a custom OpenAI Responses-compatible model provider for [Codex](https://developers.openai.com/codex/).

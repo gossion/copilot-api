@@ -1,11 +1,13 @@
 #!/usr/bin/env node
 
+import type { ServerHandler } from "srvx"
+
 import { defineCommand } from "citty"
 import clipboard from "clipboardy"
 import consola from "consola"
-import { serve, type ServerHandler } from "srvx"
 import invariant from "tiny-invariant"
 
+import { serveHttp } from "./lib/http-server"
 import { ensurePaths } from "./lib/paths"
 import { initProxyFromEnv } from "./lib/proxy"
 import { generateEnvScript } from "./lib/shell"
@@ -115,7 +117,7 @@ export async function runServer(options: RunServerOptions): Promise<void> {
     `🌐 Usage Viewer: https://ericc-ch.github.io/copilot-api?endpoint=${serverUrl}/usage`,
   )
 
-  serve({
+  serveHttp({
     fetch: server.fetch as ServerHandler,
     port: options.port,
     hostname: options.hostname,
