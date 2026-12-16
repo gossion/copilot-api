@@ -1,7 +1,9 @@
 import consola from "consola"
 import fs from "node:fs/promises"
 
+import { deriveCopilotBaseUrlFromToken } from "~/lib/api-config"
 import { PATHS } from "~/lib/paths"
+import { cacheModels } from "~/lib/utils"
 import { getCopilotToken } from "~/services/github/get-copilot-token"
 import { getDeviceCode } from "~/services/github/get-device-code"
 import { getGitHubUser } from "~/services/github/get-user"
@@ -15,9 +17,22 @@ const readGithubToken = () => fs.readFile(PATHS.GITHUB_TOKEN_PATH, "utf8")
 const writeGithubToken = (token: string) =>
   fs.writeFile(PATHS.GITHUB_TOKEN_PATH, token)
 
+const applyCopilotToken = (
+  tokenResponse: Awaited<ReturnType<typeof getCopilotToken>>,
+) => {
+  state.copilotToken = tokenResponse.token
+  const apiEndpoint =
+    tokenResponse.endpoints?.api?.trim().replace(/\/+$/, "")
+    || deriveCopilotBaseUrlFromToken(tokenResponse.token)
+  if (apiEndpoint) {
+    state.copilotApiBaseUrl = apiEndpoint
+  }
+}
+
 export const setupCopilotToken = async () => {
-  const { token, refresh_in } = await getCopilotToken()
-  state.copilotToken = token
+  const tokenResponse = await getCopilotToken()
+  const { token, refresh_in } = tokenResponse
+  applyCopilotToken(tokenResponse)
 
   // Display the Copilot token to the screen
   consola.debug("GitHub Copilot Token fetched successfully!")
@@ -29,15 +44,17 @@ export const setupCopilotToken = async () => {
   setInterval(async () => {
     consola.debug("Refreshing Copilot token")
     try {
-      const { token } = await getCopilotToken()
-      state.copilotToken = token
+      const refreshed = await getCopilotToken()
+      applyCopilotToken(refreshed)
+      await cacheModels().catch((error: unknown) => {
+        consola.warn("Failed to refresh models cache:", error)
+      })
       consola.debug("Copilot token refreshed")
       if (state.showToken) {
-        consola.info("Refreshed Copilot token:", token)
+        consola.info("Refreshed Copilot token:", refreshed.token)
       }
     } catch (error) {
       consola.error("Failed to refresh Copilot token:", error)
-      throw error
     }
   }, refreshInterval)
 }

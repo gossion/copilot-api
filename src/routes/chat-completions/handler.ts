@@ -4,12 +4,18 @@ import consola from "consola"
 import { streamSSE, type SSEMessage } from "hono/streaming"
 
 import { awaitApproval } from "~/lib/approval"
+import {
+  normalizeChatCompletionChunkForClient,
+  normalizeChatCompletionPayloadForCopilot,
+  normalizeChatCompletionResponseForClient,
+} from "~/lib/chat-completions-compat"
 import { checkRateLimit } from "~/lib/rate-limit"
 import { state } from "~/lib/state"
 import { getTokenCount } from "~/lib/tokenizer"
 import { isNullish } from "~/lib/utils"
 import {
   createChatCompletions,
+  type ChatCompletionChunk,
   type ChatCompletionResponse,
   type ChatCompletionsPayload,
 } from "~/services/copilot/create-chat-completions"
@@ -24,6 +30,8 @@ export async function handleCompletion(c: Context) {
   const selectedModel = state.models?.data.find(
     (model) => model.id === payload.model,
   )
+
+  payload = normalizeChatCompletionPayloadForCopilot(payload, selectedModel)
 
   // Calculate and display token count
   try {
@@ -42,7 +50,7 @@ export async function handleCompletion(c: Context) {
   if (isNullish(payload.max_tokens)) {
     payload = {
       ...payload,
-      max_tokens: selectedModel?.capabilities.limits.max_output_tokens,
+      max_tokens: selectedModel?.capabilities.limits?.max_output_tokens,
     }
     consola.debug("Set max_tokens to:", JSON.stringify(payload.max_tokens))
   }
@@ -59,14 +67,29 @@ export async function handleCompletion(c: Context) {
   const response = await createChatCompletions(payload)
 
   if (isNonStreaming(response)) {
-    consola.debug("Non-streaming response:", JSON.stringify(response))
-    return c.json(response)
+    const normalizedResponse =
+      normalizeChatCompletionResponseForClient(response)
+    consola.debug("Non-streaming response:", JSON.stringify(normalizedResponse))
+    return c.json(normalizedResponse)
   }
 
   consola.debug("Streaming response")
   return streamSSE(c, async (stream) => {
     for await (const chunk of response) {
       consola.debug("Streaming chunk:", JSON.stringify(chunk))
+      if (chunk.data && chunk.data !== "[DONE]") {
+        try {
+          const parsed = JSON.parse(chunk.data) as ChatCompletionChunk
+          const normalized = normalizeChatCompletionChunkForClient(parsed)
+          await stream.writeSSE({
+            ...(chunk as SSEMessage),
+            data: JSON.stringify(normalized),
+          })
+          continue
+        } catch {
+          // Fall through and forward raw SSE frame unchanged
+        }
+      }
       await stream.writeSSE(chunk as SSEMessage)
     }
   })

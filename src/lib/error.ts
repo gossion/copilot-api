@@ -12,6 +12,9 @@ export class HTTPError extends Error {
   }
 }
 
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null
+
 export async function forwardError(c: Context, error: unknown) {
   consola.error("Error occurred:", error)
 
@@ -24,6 +27,18 @@ export async function forwardError(c: Context, error: unknown) {
       errorJson = errorText
     }
     consola.error("HTTP error:", errorJson)
+    if (isRecord(errorJson) && isRecord(errorJson.error)) {
+      return c.json(
+        {
+          ...errorJson,
+          error: {
+            type: "error",
+            ...errorJson.error,
+          },
+        },
+        error.response.status as ContentfulStatusCode,
+      )
+    }
     return c.json(
       {
         error: {

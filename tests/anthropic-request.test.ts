@@ -197,6 +197,37 @@ describe("Anthropic to OpenAI translation logic", () => {
     expect(assistantMessage?.tool_calls).toHaveLength(1)
     expect(assistantMessage?.tool_calls?.[0].function.name).toBe("get_weather")
   })
+
+  test("normalizes hyphenated Claude 4.5/4.6/5 model IDs and preserves signed thinking replay", () => {
+    const anthropicPayload: AnthropicMessagesPayload = {
+      model: "claude-sonnet-4-6-20260301",
+      thinking: { type: "enabled", budget_tokens: 16_000 },
+      messages: [
+        { role: "user", content: "Solve this" },
+        {
+          role: "assistant",
+          content: [
+            {
+              type: "thinking",
+              thinking: "Signed reasoning text",
+              signature: "OPAQUE_SIG_1",
+            },
+            { type: "text", text: "Answer" },
+          ],
+        },
+      ],
+      max_tokens: 1024,
+    }
+
+    const openAIPayload = translateToOpenAI(anthropicPayload)
+    expect(openAIPayload.model).toBe("claude-sonnet-4.6")
+    expect(openAIPayload.reasoning_effort).toBe("high")
+    expect(openAIPayload.messages[1]?.reasoning_opaque).toBe("OPAQUE_SIG_1")
+    expect(openAIPayload.messages[1]?.reasoning_text).toBe(
+      "Signed reasoning text",
+    )
+    expect(openAIPayload.messages[1]?.content).toBe("Answer")
+  })
 })
 
 describe("OpenAI Chat Completion v1 Request Payload Validation with Zod", () => {

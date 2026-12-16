@@ -29,6 +29,7 @@ import { mapOpenAIStopReasonToAnthropic } from "./utils"
 export function translateToOpenAI(
   payload: AnthropicMessagesPayload,
 ): ChatCompletionsPayload {
+  const reasoningEffort = mapAnthropicThinkingToEffort(payload.thinking)
   return {
     model: translateModelName(payload.model),
     messages: translateAnthropicMessagesToOpenAI(
@@ -43,15 +44,31 @@ export function translateToOpenAI(
     user: payload.metadata?.user_id,
     tools: translateAnthropicToolsToOpenAI(payload.tools),
     tool_choice: translateAnthropicToolChoiceToOpenAI(payload.tool_choice),
+    ...(reasoningEffort ? { reasoning_effort: reasoningEffort } : {}),
   }
 }
 
+function mapAnthropicThinkingToEffort(
+  thinking: AnthropicMessagesPayload["thinking"],
+): string | undefined {
+  if (!thinking) return undefined
+  const budget = thinking.budget_tokens ?? 0
+  if (budget >= 16_000) return "high"
+  if (budget >= 4_000) return "medium"
+  return "low"
+}
+
 function translateModelName(model: string): string {
-  // Subagent requests use a specific model number which Copilot doesn't support
-  if (model.startsWith("claude-sonnet-4-")) {
-    return model.replace(/^claude-sonnet-4-.*/, "claude-sonnet-4")
-  } else if (model.startsWith("claude-opus-")) {
-    return model.replace(/^claude-opus-4-.*/, "claude-opus-4")
+  // Subagent / Anthropic native requests use hyphenated minor/date suffixes while Copilot uses dot notation
+  const match = /^claude-(sonnet|opus|haiku)-(\d+)(?:-(\d+))?(?:-\d{8})?$/.exec(
+    model,
+  )
+  if (match) {
+    const [, tier, major, minor] = match
+    if (minor && minor !== "0" && Number(minor) < 100) {
+      return `claude-${tier}-${major}.${minor}`
+    }
+    return `claude-${tier}-${major}`
   }
   return model
 }
@@ -146,8 +163,36 @@ function handleAssistantMessage(
   const thinkingBlocks = message.content.filter(
     (block): block is AnthropicThinkingBlock => block.type === "thinking",
   )
+  const signedThinking = thinkingBlocks.find((block) =>
+    Boolean(block.signature),
+  )
 
-  // Combine text and thinking blocks, as OpenAI doesn't have separate thinking blocks
+  if (signedThinking?.signature) {
+    const textOnlyContent = textBlocks.map((b) => b.text).join("\n\n")
+    const reasoningText = thinkingBlocks.map((b) => b.thinking).join("\n\n")
+    return [
+      {
+        role: "assistant",
+        content: textOnlyContent || null,
+        reasoning_opaque: signedThinking.signature,
+        ...(reasoningText ? { reasoning_text: reasoningText } : {}),
+        ...(toolUseBlocks.length > 0 ?
+          {
+            tool_calls: toolUseBlocks.map((toolUse) => ({
+              id: toolUse.id,
+              type: "function",
+              function: {
+                name: toolUse.name,
+                arguments: JSON.stringify(toolUse.input),
+              },
+            })),
+          }
+        : {}),
+      },
+    ]
+  }
+
+  // Combine text and thinking blocks when unsigned, as OpenAI doesn't have separate unsigned thinking blocks
   const allTextContent = [
     ...textBlocks.map((b) => b.text),
     ...thinkingBlocks.map((b) => b.thinking),
@@ -278,18 +323,38 @@ function translateAnthropicToolChoiceToOpenAI(
 
 // Response translation
 
+function getAnthropicThinkingBlocks(
+  message: ChatCompletionResponse["choices"][number]["message"],
+): Array<AnthropicThinkingBlock> {
+  const reasoningText = message.reasoning_text ?? message.reasoning_content
+  const reasoningOpaque = message.reasoning_opaque
+  if (!reasoningText && !reasoningOpaque) {
+    return []
+  }
+  return [
+    {
+      type: "thinking",
+      thinking: reasoningText ?? "",
+      ...(reasoningOpaque ? { signature: reasoningOpaque } : {}),
+    },
+  ]
+}
+
 export function translateToAnthropic(
   response: ChatCompletionResponse,
 ): AnthropicResponse {
   // Merge content from all choices
+  const allThinkingBlocks: Array<AnthropicThinkingBlock> = []
   const allTextBlocks: Array<AnthropicTextBlock> = []
   const allToolUseBlocks: Array<AnthropicToolUseBlock> = []
   let stopReason: "stop" | "length" | "tool_calls" | "content_filter" | null =
     null // default
   stopReason = response.choices[0]?.finish_reason ?? stopReason
 
-  // Process all choices to extract text and tool use blocks
+  // Process all choices to extract thinking, text, and tool use blocks
   for (const choice of response.choices) {
+    allThinkingBlocks.push(...getAnthropicThinkingBlocks(choice.message))
+
     const textBlocks = getAnthropicTextBlocks(choice.message.content)
     const toolUseBlocks = getAnthropicToolUseBlocks(choice.message.tool_calls)
 
@@ -302,14 +367,12 @@ export function translateToAnthropic(
     }
   }
 
-  // Note: GitHub Copilot doesn't generate thinking blocks, so we don't include them in responses
-
   return {
     id: response.id,
     type: "message",
     role: "assistant",
     model: response.model,
-    content: [...allTextBlocks, ...allToolUseBlocks],
+    content: [...allThinkingBlocks, ...allTextBlocks, ...allToolUseBlocks],
     stop_reason: mapOpenAIStopReasonToAnthropic(stopReason),
     stop_sequence: null,
     usage: {

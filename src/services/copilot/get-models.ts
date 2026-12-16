@@ -28,13 +28,17 @@ interface ModelSupports {
   tool_calls?: boolean
   parallel_tool_calls?: boolean
   dimensions?: boolean
+  reasoning_effort?: Array<string>
+  streaming?: boolean
+  vision?: boolean
+  structured_outputs?: boolean
 }
 
 interface ModelCapabilities {
   family: string
-  limits: ModelLimits
+  limits?: ModelLimits
   object: string
-  supports: ModelSupports
+  supports?: ModelSupports
   tokenizer: string
   type: string
 }
@@ -48,6 +52,7 @@ export interface Model {
   preview: boolean
   vendor: string
   version: string
+  supported_endpoints?: Array<string>
   policy?: {
     state: string
     terms: string

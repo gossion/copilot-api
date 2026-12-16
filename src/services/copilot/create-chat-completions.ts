@@ -116,16 +116,31 @@ export interface ChatCompletionChunk {
   }
 }
 
+export interface ExtraContent {
+  google?: {
+    thought_signature?: string
+  }
+  thought_signature?: string
+  [key: string]: unknown
+}
+
 interface Delta {
   content?: string | null
   role?: "user" | "assistant" | "system" | "tool"
+  refusal?: string | null
+  reasoning_text?: string | null
+  reasoning_opaque?: string | null
+  reasoning_content?: string | null
+  extra_content?: ExtraContent
   tool_calls?: Array<{
     index: number
     id?: string
     type?: "function"
+    extra_content?: ExtraContent
     function?: {
       name?: string
       arguments?: string
+      thought_signature?: string
     }
   }>
 }
@@ -150,6 +165,7 @@ export interface ChatCompletionResponse {
     prompt_tokens: number
     completion_tokens: number
     total_tokens: number
+    reasoning_tokens?: number
     prompt_tokens_details?: {
       cached_tokens: number
     }
@@ -159,6 +175,11 @@ export interface ChatCompletionResponse {
 interface ResponseMessage {
   role: "assistant"
   content: string | null
+  refusal?: string | null
+  reasoning_text?: string | null
+  reasoning_opaque?: string | null
+  reasoning_content?: string | null
+  extra_content?: ExtraContent
   tool_calls?: Array<ToolCall>
 }
 
@@ -186,7 +207,10 @@ export interface ChatCompletionsPayload {
   presence_penalty?: number | null
   logit_bias?: Record<string, number> | null
   logprobs?: boolean | null
-  response_format?: { type: "json_object" } | null
+  response_format?: {
+    type: "text" | "json_object" | "json_schema"
+    json_schema?: unknown
+  } | null
   seed?: number | null
   tools?: Array<Tool> | null
   tool_choice?:
@@ -195,6 +219,9 @@ export interface ChatCompletionsPayload {
     | "required"
     | { type: "function"; function: { name: string } }
     | null
+  parallel_tool_calls?: boolean | null
+  reasoning_effort?: string | null
+  stream_options?: { include_usage?: boolean } | null
   user?: string | null
 }
 
@@ -214,14 +241,23 @@ export interface Message {
   name?: string
   tool_calls?: Array<ToolCall>
   tool_call_id?: string
+  reasoning_text?: string
+  reasoning_opaque?: string
+  reasoning_content?: string | null
+  reasoning?: string | null
+  reasoning_details?: Array<Record<string, unknown>> | null
+  extra_content?: ExtraContent
 }
 
 export interface ToolCall {
   id: string
   type: "function"
+  index?: number
+  extra_content?: ExtraContent
   function: {
     name: string
     arguments: string
+    thought_signature?: string
   }
 }
 

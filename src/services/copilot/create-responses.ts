@@ -1,9 +1,70 @@
 import consola from "consola"
 
 import { copilotBaseUrl, copilotHeaders } from "~/lib/api-config"
+import { clampReasoningEffort } from "~/lib/chat-completions-compat"
 import { HTTPError } from "~/lib/error"
 import { observeResponsesStream } from "~/lib/responses-stream"
 import { state } from "~/lib/state"
+
+import type { Model } from "./get-models"
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null
+
+const sanitizeInputItem = (item: ResponsesInputItem): ResponsesInputItem => {
+  if (!isRecord(item)) return item
+  const isMessageItem =
+    item.type === "message" || (item.type === undefined && Boolean(item.role))
+  if (isMessageItem && "id" in item) {
+    const { id: _id, ...rest } = item
+    return rest
+  }
+  return item
+}
+
+export const normalizeResponsesPayloadForCopilot = (
+  payload: ResponsesPayload,
+  selectedModel?: Model,
+): ResponsesPayload => {
+  const {
+    prompt_cache_key: _promptCacheKey,
+    context_management: _contextManagement,
+    include: _include,
+    input,
+    reasoning,
+    ...rest
+  } = payload
+
+  const normalizedInput =
+    Array.isArray(input) ? input.map((item) => sanitizeInputItem(item)) : input
+
+  let normalizedReasoning: unknown = reasoning
+  if (isRecord(reasoning)) {
+    const rawEffort =
+      typeof reasoning.effort === "string" ? reasoning.effort : undefined
+    if (rawEffort !== undefined) {
+      const clamped = clampReasoningEffort(rawEffort, selectedModel)
+      if (clamped === undefined) {
+        const { effort: _effort, ...restReasoning } = reasoning
+        normalizedReasoning =
+          Object.keys(restReasoning).length > 0 ? restReasoning : undefined
+      } else {
+        normalizedReasoning = {
+          ...reasoning,
+          effort: clamped,
+        }
+      }
+    }
+  }
+
+  return {
+    ...rest,
+    ...(normalizedInput === undefined ? {} : { input: normalizedInput }),
+    ...(normalizedReasoning === undefined ?
+      {}
+    : { reasoning: normalizedReasoning }),
+  }
+}
 
 export const createResponses = async (payload: ResponsesPayload) => {
   if (!state.copilotToken) throw new Error("Copilot token not found")

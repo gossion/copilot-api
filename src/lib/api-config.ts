@@ -7,16 +7,35 @@ export const standardHeaders = () => ({
   accept: "application/json",
 })
 
-const COPILOT_VERSION = "0.26.7"
+const COPILOT_VERSION = "0.39.0"
 const EDITOR_PLUGIN_VERSION = `copilot-chat/${COPILOT_VERSION}`
 const USER_AGENT = `GitHubCopilotChat/${COPILOT_VERSION}`
 
-const API_VERSION = "2025-04-01"
+const API_VERSION = "2026-08-01"
 
-export const copilotBaseUrl = (state: State) =>
-  state.accountType === "individual" ?
-    "https://api.githubcopilot.com"
-  : `https://api.${state.accountType}.githubcopilot.com`
+export const deriveCopilotBaseUrlFromToken = (
+  token?: string,
+): string | undefined => {
+  if (!token) return undefined
+  const match = /(?:^|;)\s*proxy-ep=([^;\s]+)/.exec(token)
+  if (!match?.[1]) return undefined
+  const host = match[1]
+    .replace(/^https?:\/\//, "")
+    .replace(/\/+$/, "")
+    .replace(/^proxy\./, "api.")
+  return host ? `https://${host}` : undefined
+}
+
+export const copilotBaseUrl = (state: State) => {
+  if (state.accountType !== "individual") {
+    return `https://api.${state.accountType}.githubcopilot.com`
+  }
+  if (state.copilotApiBaseUrl) {
+    return state.copilotApiBaseUrl
+  }
+  return "https://api.githubcopilot.com"
+}
+
 export const copilotHeaders = (state: State, vision: boolean = false) => {
   const headers: Record<string, string> = {
     Authorization: `Bearer ${state.copilotToken}`,
@@ -25,7 +44,7 @@ export const copilotHeaders = (state: State, vision: boolean = false) => {
     "editor-version": `vscode/${state.vsCodeVersion}`,
     "editor-plugin-version": EDITOR_PLUGIN_VERSION,
     "user-agent": USER_AGENT,
-    "openai-intent": "conversation-panel",
+    "openai-intent": "conversation-edits",
     "x-github-api-version": API_VERSION,
     "x-request-id": randomUUID(),
     "x-vscode-user-agent-library-version": "electron-fetch",

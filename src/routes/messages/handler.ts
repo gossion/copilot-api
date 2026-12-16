@@ -4,6 +4,7 @@ import consola from "consola"
 import { streamSSE } from "hono/streaming"
 
 import { awaitApproval } from "~/lib/approval"
+import { normalizeChatCompletionPayloadForCopilot } from "~/lib/chat-completions-compat"
 import { checkRateLimit } from "~/lib/rate-limit"
 import { state } from "~/lib/state"
 import {
@@ -28,7 +29,14 @@ export async function handleCompletion(c: Context) {
   const anthropicPayload = await c.req.json<AnthropicMessagesPayload>()
   consola.debug("Anthropic request payload:", JSON.stringify(anthropicPayload))
 
-  const openAIPayload = translateToOpenAI(anthropicPayload)
+  const translatedPayload = translateToOpenAI(anthropicPayload)
+  const selectedModel = state.models?.data.find(
+    (model) => model.id === translatedPayload.model,
+  )
+  const openAIPayload = normalizeChatCompletionPayloadForCopilot(
+    translatedPayload,
+    selectedModel,
+  )
   consola.debug(
     "Translated OpenAI request payload:",
     JSON.stringify(openAIPayload),

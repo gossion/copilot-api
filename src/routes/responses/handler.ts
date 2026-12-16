@@ -5,13 +5,18 @@ import { checkRateLimit } from "~/lib/rate-limit"
 import { state } from "~/lib/state"
 import {
   createResponses,
+  normalizeResponsesPayloadForCopilot,
   type ResponsesPayload,
 } from "~/services/copilot/create-responses"
 
 export async function handleResponses(c: Context) {
   await checkRateLimit(state)
 
-  const payload = await c.req.json<ResponsesPayload>()
+  const rawPayload = await c.req.json<ResponsesPayload>()
+  const selectedModel = state.models?.data.find(
+    (model) => model.id === rawPayload.model,
+  )
+  const payload = normalizeResponsesPayloadForCopilot(rawPayload, selectedModel)
 
   if (state.manualApprove) await awaitApproval()
 

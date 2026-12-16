@@ -27,12 +27,19 @@ const anthropicContentBlockToolUseSchema = z.object({
   input: z.record(z.string(), z.any()),
 })
 
+const anthropicContentBlockThinkingSchema = z.object({
+  type: z.literal("thinking"),
+  thinking: z.string(),
+  signature: z.string().optional(),
+})
+
 const anthropicMessageResponseSchema = z.object({
   id: z.string(),
   type: z.literal("message"),
   role: z.literal("assistant"),
   content: z.array(
     z.union([
+      anthropicContentBlockThinkingSchema,
       anthropicContentBlockTextSchema,
       anthropicContentBlockToolUseSchema,
     ]),
@@ -188,6 +195,45 @@ describe("OpenAI to Anthropic Non-Streaming Response Translation", () => {
 
     expect(isValidAnthropicResponse(anthropicResponse)).toBe(true)
     expect(anthropicResponse.stop_reason).toBe("max_tokens")
+  })
+
+  test("translates Copilot reasoning_text and reasoning_opaque into signed Anthropic thinking block", () => {
+    const openAIResponse: ChatCompletionResponse = {
+      id: "chatcmpl-think",
+      object: "chat.completion",
+      created: 1677652288,
+      model: "gemini-4-carbon",
+      choices: [
+        {
+          index: 0,
+          message: {
+            role: "assistant",
+            content: "42",
+            reasoning_text: "Deep thought",
+            reasoning_opaque: "SIG_OPAQUE_99",
+          },
+          finish_reason: "stop",
+          logprobs: null,
+        },
+      ],
+      usage: {
+        prompt_tokens: 10,
+        completion_tokens: 20,
+        total_tokens: 30,
+      },
+    }
+
+    const anthropicResponse = translateToAnthropic(openAIResponse)
+    expect(isValidAnthropicResponse(anthropicResponse)).toBe(true)
+    expect(anthropicResponse.content[0]).toEqual({
+      type: "thinking",
+      thinking: "Deep thought",
+      signature: "SIG_OPAQUE_99",
+    })
+    expect(anthropicResponse.content[1]).toEqual({
+      type: "text",
+      text: "42",
+    })
   })
 })
 
@@ -361,5 +407,75 @@ describe("OpenAI to Anthropic Streaming Response Translation", () => {
     for (const event of translatedStream) {
       expect(isValidAnthropicStreamEvent(event)).toBe(true)
     }
+  })
+})
+
+describe("OpenAI to Anthropic Streaming Thinking Translation", () => {
+  test("streams thinking_delta and signature_delta before text_delta when reasoning fields are present", () => {
+    const openAIStream: Array<ChatCompletionChunk> = [
+      {
+        id: "cmpl-think",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: "gemini-4-carbon",
+        choices: [
+          {
+            index: 0,
+            delta: { role: "assistant", reasoning_text: "Thinking..." },
+            finish_reason: null,
+            logprobs: null,
+          },
+        ],
+      },
+      {
+        id: "cmpl-think",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: "gemini-4-carbon",
+        choices: [
+          {
+            index: 0,
+            delta: { content: "Answer" },
+            finish_reason: null,
+            logprobs: null,
+          },
+        ],
+      },
+      {
+        id: "cmpl-think",
+        object: "chat.completion.chunk",
+        created: 1,
+        model: "gemini-4-carbon",
+        choices: [
+          {
+            index: 0,
+            delta: { reasoning_opaque: "SIG_STREAM" },
+            finish_reason: "stop",
+            logprobs: null,
+          },
+        ],
+      },
+    ]
+
+    const streamState: AnthropicStreamState = {
+      messageStartSent: false,
+      contentBlockIndex: 0,
+      contentBlockOpen: false,
+      toolCalls: {},
+    }
+    const events = openAIStream.flatMap((chunk) =>
+      translateChunkToAnthropicEvents(chunk, streamState),
+    )
+
+    expect(events).toContainEqual({
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "thinking_delta", thinking: "Thinking..." },
+    })
+    expect(events).toContainEqual({
+      type: "content_block_delta",
+      index: 1,
+      delta: { type: "text_delta", text: "Answer" },
+    })
   })
 })

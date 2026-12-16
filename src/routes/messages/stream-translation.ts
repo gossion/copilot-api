@@ -57,15 +57,69 @@ export function translateChunkToAnthropicEvents(
     state.messageStartSent = true
   }
 
-  if (delta.content) {
-    if (isToolBlockOpen(state)) {
-      // A tool block was open, so close it before starting a text block.
+  if (delta.reasoning_text) {
+    if (state.contentBlockOpen && !state.thinkingBlockOpen) {
       events.push({
         type: "content_block_stop",
         index: state.contentBlockIndex,
       })
       state.contentBlockIndex++
       state.contentBlockOpen = false
+    }
+
+    if (!state.contentBlockOpen) {
+      events.push({
+        type: "content_block_start",
+        index: state.contentBlockIndex,
+        content_block: {
+          type: "thinking",
+          thinking: "",
+        },
+      })
+      state.contentBlockOpen = true
+      state.thinkingBlockOpen = true
+    }
+
+    events.push({
+      type: "content_block_delta",
+      index: state.contentBlockIndex,
+      delta: {
+        type: "thinking_delta",
+        thinking: delta.reasoning_text,
+      },
+    })
+  }
+
+  if (delta.reasoning_opaque && state.thinkingBlockOpen) {
+    events.push(
+      {
+        type: "content_block_delta",
+        index: state.contentBlockIndex,
+        delta: {
+          type: "signature_delta",
+          signature: delta.reasoning_opaque,
+        },
+      },
+      {
+        type: "content_block_stop",
+        index: state.contentBlockIndex,
+      },
+    )
+    state.contentBlockIndex++
+    state.contentBlockOpen = false
+    state.thinkingBlockOpen = false
+  }
+
+  if (delta.content) {
+    if (isToolBlockOpen(state) || state.thinkingBlockOpen) {
+      // A tool or thinking block was open, so close it before starting a text block.
+      events.push({
+        type: "content_block_stop",
+        index: state.contentBlockIndex,
+      })
+      state.contentBlockIndex++
+      state.contentBlockOpen = false
+      state.thinkingBlockOpen = false
     }
 
     if (!state.contentBlockOpen) {
@@ -102,6 +156,7 @@ export function translateChunkToAnthropicEvents(
           })
           state.contentBlockIndex++
           state.contentBlockOpen = false
+          state.thinkingBlockOpen = false
         }
 
         const anthropicBlockIndex = state.contentBlockIndex
@@ -149,6 +204,7 @@ export function translateChunkToAnthropicEvents(
         index: state.contentBlockIndex,
       })
       state.contentBlockOpen = false
+      state.thinkingBlockOpen = false
     }
 
     events.push(
